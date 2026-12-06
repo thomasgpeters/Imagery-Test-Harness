@@ -224,6 +224,21 @@ static void testScan() {
     auto self = scanForSuites(parent + "/one");                              // an application itself: just it
     CHECK(self.size() == 1 && self[0].root == fs::weakly_canonical(parent + "/one").string());
     fs::remove_all(parent);
+
+    // an application with a submodule (.git is a file) and a nested repository (.git is a folder): their tests
+    // are their own suites', not the application's
+    std::string app = tempDir();
+    fs::copy(kSample, app, fs::copy_options::recursive);
+    std::size_t own = importProject(app).cases.size();
+    fs::copy(kSample, app + "/testing-harness", fs::copy_options::recursive);
+    std::ofstream(app + "/testing-harness/.git") << "gitdir: ../.git/modules/testing-harness\n";
+    fs::create_directories(app + "/libs");
+    fs::copy(kSample, app + "/libs/other", fs::copy_options::recursive);
+    fs::create_directories(app + "/libs/other/.git");
+    CHECK(importProject(app).cases.size() == own);
+    for (const auto& f : listFiles(app))
+        CHECK(f.rfind("testing-harness/", 0) != 0 && f.rfind("libs/other/", 0) != 0);
+    fs::remove_all(app);
 }
 
 static void testFiglet() {

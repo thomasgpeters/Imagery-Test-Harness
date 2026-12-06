@@ -57,6 +57,24 @@ ctest --test-dir build --output-on-failure
 build/testharness
 ```
 
+### In an application, as a submodule
+
+An application can carry the harness as a git submodule (Api_Logic_Client keeps it in `testing-harness/`):
+
+```bash
+git submodule add https://github.com/thomasgpeters/Imagery-Test-Harness.git testing-harness
+```
+
+A fresh clone fetches it with `git clone --recurse-submodules`, or afterwards:
+
+```bash
+git submodule update --init
+```
+
+The application's own tests are not affected: the harness's tests and its sample fixture are not imported into the
+application's suite (see *What is imported*). The repository is public, so a clone needs no credentials. Its build goes
+in `testing-harness/build` (or `build-*`), which the harness's own `.gitignore` ignores.
+
 ## Testing suites: loading them
 
 **One at a time: Add Suite** (`p`).
@@ -111,7 +129,9 @@ Nothing is written into the applications:
 | make | `test:`, `tests:` and `check:` targets in a top-level Makefile | `make test` |
 | npm | `test`, `test:*` and `e2e*` scripts in `package.json` | `npm run test` |
 
-The importers never look inside `.git`, `node_modules`, `build*`, `venv`, `third_party`, `vendor` or `fixtures` folders.
+The importers never look inside `.git`, `node_modules`, `build*`, `venv`, `third_party`, `vendor` or `fixtures` folders,
+nor inside a folder with a `.git` of its own: a submodule (this harness in an application, for one) or a nested
+repository is another application, and its tests belong to its own testing suite.
 
 An application can declare its own cases, its names, and whether the other importers run:
 

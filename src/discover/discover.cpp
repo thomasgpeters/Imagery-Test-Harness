@@ -47,7 +47,10 @@ std::vector<std::string> listFiles(const std::string& root) {
         const auto& entry = *it;
         std::string name = entry.path().filename().string();
         if (entry.is_directory(ec)) {
-            if (skipDir(name) || entry.is_symlink(ec)) it.disable_recursion_pending();
+            // a folder with its own .git (a submodule's is a file, a nested repository's a folder) is another
+            // application: its tests belong to its own suite, not this one's
+            if (skipDir(name) || entry.is_symlink(ec) || fs::exists(entry.path() / ".git", ec))
+                it.disable_recursion_pending();
             continue;
         }
         if (entry.is_regular_file(ec)) files.push_back(fs::relative(entry.path(), root, ec).generic_string());

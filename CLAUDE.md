@@ -43,5 +43,7 @@ warnings. The tests include the screen driven in a pseudo-terminal and FIGlet ou
 
 ## Git
 
-Work on `claude/dazzling-darwin-awec2o`; the author merges via pull requests. Open a pull request only when asked.
+`main` is the released line (author, 2026-12-06: "make the current working tree main, and create another head for
+your changes"). Work on a `claude/<topic>` branch (now `claude/submodule-ready`); the author merges via pull requests.
+Applications carry the harness as a submodule pinned to a commit on `main`. Open a pull request only when asked.
 `git push -u origin <branch>`; never force-push.
