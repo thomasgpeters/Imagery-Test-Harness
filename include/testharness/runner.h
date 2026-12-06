@@ -14,9 +14,9 @@
 #include <thread>
 #include <vector>
 
-#include "testconsole/model.h"
+#include "testharness/model.h"
 
-namespace tc {
+namespace th {
 
 constexpr std::size_t kOutputLimit = 200000;     // characters of a case's output kept (the end of it)
 
@@ -52,4 +52,4 @@ private:
     std::string current_;
 };
 
-}  // namespace tc
+}  // namespace th

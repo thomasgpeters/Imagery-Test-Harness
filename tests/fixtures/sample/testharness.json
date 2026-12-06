@@ -1,4 +1,6 @@
 {
+  "suite": "Imagery Sample",
+  "short": "Sample",
   "cases": [
     {"name": "declared: echo", "command": "python3 -c \"print('declared ok')\""},
     {"name": "declared: lint the sample", "command": ["python3", "-c", "print('lint ok')"], "category": "lint"},

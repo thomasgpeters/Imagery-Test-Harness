@@ -1,6 +1,6 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
-#include "testconsole/store.h"
+#include "testharness/store.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,12 +13,12 @@
 
 namespace fs = std::filesystem;
 
-namespace tc {
+namespace th {
 
 std::string defaultHome() {
-    if (const char* env = std::getenv("TESTCONSOLE_HOME"); env && *env) return fs::absolute(env).string();
+    if (const char* env = std::getenv("TESTHARNESS_HOME"); env && *env) return fs::absolute(env).string();
     const char* home = std::getenv("HOME");
-    return (fs::path(home ? home : ".") / "TestConsole").string();
+    return (fs::path(home ? home : ".") / "ImageryTesting").string();
 }
 
 std::string safeName(const std::string& name) {
@@ -27,7 +27,7 @@ std::string safeName(const std::string& name) {
         out += (std::isalnum(ch) || ch == '.' || ch == '_' || ch == '-' || ch == ' ') ? static_cast<char>(ch) : '_';
     while (!out.empty() && (out.front() == '.' || out.front() == ' ')) out.erase(out.begin());
     while (!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back();
-    return out.empty() ? "project" : out;
+    return out.empty() ? "suite" : out;
 }
 
 nlohmann::json readJson(const std::string& path, nlohmann::json fallback) {
@@ -85,6 +85,12 @@ std::optional<Suite> Store::suite(const std::string& name) const {
     return data.get<Suite>();
 }
 
+std::optional<Suite> Store::suiteAt(const std::string& root) const {
+    for (auto& s : suites())
+        if (s.root == root) return s;
+    return std::nullopt;
+}
+
 std::string Store::saveSuite(const Suite& suite) const {
     std::string path = suitePath(suite.name);
     writeJson(path, suite);
@@ -92,12 +98,31 @@ std::string Store::saveSuite(const Suite& suite) const {
 }
 
 std::string Store::saveImported(Suite& suite) const {
-    if (auto before = this->suite(suite.name)) {
+    // the same application, under its name or another (its folder is the same): keep its categories and results
+    std::optional<Suite> before = this->suite(suite.name);
+    if (!before)
+        for (auto& s : suites())
+            if (s.root == suite.root) { before = s; break; }
+    if (before) {
         for (const auto& [id, category] : before->categories)
             for (const auto& c : suite.cases)
                 if (c.id == id) suite.categories[id] = category;
+        if (before->name != suite.name) {
+            auto kept = results(before->name);
+            removeSuite(before->name);
+            if (!kept.empty()) saveResults(suite.name, kept);
+        }
     }
     return saveSuite(suite);
+}
+
+void Store::renameSuite(const std::string& from, const Suite& suite) const {
+    if (from != suite.name) {
+        auto kept = results(from);
+        removeSuite(from);
+        saveResults(suite.name, kept);
+    }
+    saveSuite(suite);
 }
 
 void Store::removeSuite(const std::string& name) const {
@@ -129,4 +154,4 @@ void Store::saveSettings(const nlohmann::json& settings) const {
     writeJson((fs::path(home_) / "settings.json").string(), settings);
 }
 
-}  // namespace tc
+}  // namespace th

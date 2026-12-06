@@ -1,12 +1,12 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
-#include "testconsole/categories.h"
+#include "testharness/categories.h"
 
 #include <algorithm>
 #include <cctype>
 #include <set>
 
-namespace tc {
+namespace th {
 
 const std::vector<std::string>& categories() {
     static const std::vector<std::string> list = {"Unit", "UI", "Lint", "Database", "Integration", "End-to-end",
@@ -101,4 +101,4 @@ std::string normalCategory(const std::string& typed) {
     return typed.empty() ? "Other" : typed;
 }
 
-}  // namespace tc
+}  // namespace th

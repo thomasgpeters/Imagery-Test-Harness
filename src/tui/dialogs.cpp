@@ -10,7 +10,7 @@
 
 namespace fs = std::filesystem;
 
-namespace tc::tui {
+namespace th::tui {
 
 void put(int y, int x, const std::string& text, int attr, int width) {
     int h, w;
@@ -192,6 +192,73 @@ std::optional<std::string> pickDialog(const Palette& palette, const std::string&
     }
 }
 
+bool checklistDialog(const Palette& palette, const std::string& title, const std::string& intro,
+                     const std::vector<std::string>& rows, const std::vector<std::string>& marks,
+                     std::vector<bool>& ticked, const std::function<void()>& behind) {
+    Modal modal;
+    const auto before = ticked;
+    const std::vector<std::string> buttons = {"Load", "Cancel"};
+    const int n = static_cast<int>(rows.size());
+    int row = 0, top = 0;
+    std::size_t widest = 40;
+    for (std::size_t i = 0; i < rows.size(); ++i) widest = std::max(widest, rows[i].size() + marks[i].size() + 12);
+    for (;;) {
+        behind();
+        int sh, sw;
+        getmaxyx(stdscr, sh, sw);
+        int visible = std::max(1, std::min(n, sh - 12));
+        Box b = openBox(palette, visible + 8, static_cast<int>(std::min<std::size_t>(widest, 110)), title);
+        visible = std::max(1, std::min(n, b.h - 8));
+        put(b.y + 1, b.x + 3, intro, palette(Role::Dialog), b.w - 6);
+        int count = static_cast<int>(std::count(ticked.begin(), ticked.end(), true));
+        put(b.y + 2, b.x + 3, "Space ticks, a all, n none, Enter loads the " + std::to_string(count) + " ticked, Esc",
+            palette(Role::Dialog), b.w - 6);
+        if (row < n) {
+            if (row < top) top = row;
+            if (row >= top + visible) top = row - visible + 1;
+        }
+        for (int i = top; i < n && i < top + visible; ++i) {
+            bool on = i == row;
+            int attr = on ? palette(Role::DialogCursor) : palette(Role::Dialog);
+            int y = b.y + 4 + i - top;
+            put(y, b.x + 2, "", attr, b.w - 4);
+            put(y, b.x + 3, std::string(ticked[static_cast<std::size_t>(i)] ? "[x] " : "[ ] ") +
+                rows[static_cast<std::size_t>(i)], attr, b.w - 6 - static_cast<int>(marks[static_cast<std::size_t>(i)].size()));
+            const auto& m = marks[static_cast<std::size_t>(i)];
+            if (!m.empty()) put(y, b.x + b.w - 3 - static_cast<int>(m.size()), m, on ? attr : palette(Role::DialogValue));
+        }
+        if (top > 0) put(b.y + 3, b.x + b.w - 8, " more ", palette(Role::DialogValue));
+        if (top + visible < n) put(b.y + 4 + visible, b.x + b.w - 8, " more ", palette(Role::DialogValue));
+        auto xs = drawButtons(palette, b, buttons, row - n);
+        refresh();
+
+        int ch = getch();
+        if (ch == KEY_MOUSE) {
+            int my, mx;
+            bool clicked;
+            if (!mouseAt(my, mx, clicked) || !clicked) continue;
+            int hit = buttonAt(b, buttons, xs, my, mx);
+            if (hit == 0) return true;
+            if (hit == 1) { ticked = before; return false; }
+            int i = top + my - b.y - 4;
+            if (my >= b.y + 4 && i >= 0 && i < n && i < top + visible && mx > b.x && mx < b.x + b.w) {
+                row = i;
+                ticked[static_cast<std::size_t>(i)] = !ticked[static_cast<std::size_t>(i)];
+            }
+        } else if (ch == KEY_UP || ch == 'k') row = (row - 1 + n + 2) % (n + 2);
+        else if (ch == KEY_DOWN || ch == 'j' || ch == '\t') row = (row + 1) % (n + 2);
+        else if (ch == KEY_PPAGE) row = std::max(0, row - visible);
+        else if (ch == KEY_NPAGE) row = std::min(n - 1, row + visible);
+        else if (ch == ' ' && row < n) { ticked[static_cast<std::size_t>(row)] = !ticked[static_cast<std::size_t>(row)]; row = std::min(n - 1, row + 1); }
+        else if (ch == 'a') std::fill(ticked.begin(), ticked.end(), true);
+        else if (ch == 'n') std::fill(ticked.begin(), ticked.end(), false);
+        else if (isEnter(ch)) {
+            if (row == n + 1) { ticked = before; return false; }
+            return true;
+        } else if (ch == 27) { ticked = before; return false; }
+    }
+}
+
 std::optional<std::string> promptDialog(const Palette& palette, const std::string& title, const std::string& question,
                                         const std::string& initial, bool paths, const std::function<void()>& behind) {
     Modal modal;
@@ -274,4 +341,4 @@ std::string completePath(const std::string& typed) {
     return done;
 }
 
-}  // namespace tc::tui
+}  // namespace th::tui

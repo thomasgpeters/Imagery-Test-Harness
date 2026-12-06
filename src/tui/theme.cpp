@@ -6,7 +6,7 @@
 
 #include <map>
 
-namespace tc::tui {
+namespace th::tui {
 
 namespace {
 
@@ -29,6 +29,11 @@ void common(Table& t) {
     t[Role::Shadow] = {COLOR_BLACK, COLOR_BLACK, 0};
 }
 
+void banner(Table& t, short colour, short bg) {
+    for (Role r : {Role::Banner1, Role::Banner2, Role::Banner3, Role::Banner4, Role::Banner5, Role::Banner6})
+        t[r] = {colour, bg, A_BOLD};
+}
+
 Table dark() {
     Table t = {
         {Role::Text, {COLOR_WHITE, COLOR_BLACK, 0}}, {Role::Dim, {COLOR_WHITE, COLOR_BLACK, A_DIM}},
@@ -43,7 +48,9 @@ Table dark() {
         {Role::TabOn, {COLOR_BLACK, COLOR_CYAN, A_BOLD}}, {Role::Dialog, {COLOR_WHITE, COLOR_BLUE, 0}},
         {Role::DialogTitle, {COLOR_YELLOW, COLOR_BLUE, A_BOLD}}, {Role::DialogCursor, {COLOR_BLACK, COLOR_CYAN, A_BOLD}},
         {Role::DialogValue, {COLOR_CYAN, COLOR_BLUE, A_BOLD}},
+        {Role::Progress, {COLOR_GREEN, COLOR_BLACK, A_BOLD}}, {Role::ProgressEmpty, {COLOR_BLUE, COLOR_BLACK, 0}},
     };
+    banner(t, COLOR_CYAN, COLOR_BLACK);
     common(t);
     return t;
 }
@@ -62,7 +69,9 @@ Table light() {
         {Role::TabOn, {COLOR_WHITE, COLOR_BLUE, A_BOLD}}, {Role::Dialog, {COLOR_BLACK, COLOR_CYAN, 0}},
         {Role::DialogTitle, {COLOR_BLUE, COLOR_CYAN, A_BOLD}}, {Role::DialogCursor, {COLOR_WHITE, COLOR_BLUE, A_BOLD}},
         {Role::DialogValue, {COLOR_BLUE, COLOR_CYAN, A_BOLD}},
+        {Role::Progress, {COLOR_GREEN, COLOR_WHITE, A_BOLD}}, {Role::ProgressEmpty, {COLOR_BLACK, COLOR_WHITE, A_DIM}},
     };
+    banner(t, COLOR_BLUE, COLOR_WHITE);
     common(t);
     return t;
 }
@@ -80,6 +89,11 @@ Table colorful() {
         {Role::Tab, {COLOR_MAGENTA, D, 0}}, {Role::TabOn, {COLOR_BLACK, COLOR_MAGENTA, A_BOLD}},
         {Role::Dialog, {COLOR_WHITE, COLOR_MAGENTA, 0}}, {Role::DialogTitle, {COLOR_YELLOW, COLOR_MAGENTA, A_BOLD}},
         {Role::DialogCursor, {COLOR_BLACK, COLOR_YELLOW, A_BOLD}}, {Role::DialogValue, {COLOR_CYAN, COLOR_MAGENTA, A_BOLD}},
+        {Role::Progress, {COLOR_GREEN, D, A_BOLD}}, {Role::ProgressEmpty, {COLOR_MAGENTA, D, 0}},
+        // the banner as a rainbow, a colour a row
+        {Role::Banner1, {COLOR_RED, D, A_BOLD}}, {Role::Banner2, {COLOR_YELLOW, D, A_BOLD}},
+        {Role::Banner3, {COLOR_GREEN, D, A_BOLD}}, {Role::Banner4, {COLOR_CYAN, D, A_BOLD}},
+        {Role::Banner5, {COLOR_BLUE, D, A_BOLD}}, {Role::Banner6, {COLOR_MAGENTA, D, A_BOLD}},
     };
     common(t);
     return t;
@@ -89,9 +103,11 @@ Table colorful() {
 int baseAttr(Role r) {
     switch (r) {
         case Role::Dim: case Role::Pending: case Role::BadgeUntested: case Role::ButtonOff: case Role::Shadow:
+        case Role::ProgressEmpty:
             return A_DIM;
         case Role::Title: case Role::FocusBorder: case Role::Checked: case Role::Pass: case Role::Running:
-        case Role::BadgeRunning: case Role::DialogCursor:
+        case Role::BadgeRunning: case Role::DialogCursor: case Role::Progress: case Role::Banner1:
+        case Role::Banner2: case Role::Banner3: case Role::Banner4: case Role::Banner5: case Role::Banner6:
             return A_BOLD;
         case Role::Cursor: case Role::Button: case Role::Status: case Role::Dialog: case Role::TabOn:
             return A_REVERSE;
@@ -137,4 +153,4 @@ void Palette::apply(const std::string& name) {
     }
 }
 
-}  // namespace tc::tui
+}  // namespace th::tui

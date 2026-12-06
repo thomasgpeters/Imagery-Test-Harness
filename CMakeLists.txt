@@ -1,10 +1,10 @@
 # © 2026 Imagery Business Systems, LLC.
 # SPDX-License-Identifier: MIT
 #
-# Imagery Test Console: import any project's test cases, run them from an ncurses screen.
+# Imagery Testing Harness: import any project's test cases, run them from an ncurses screen.
 #   cmake -S . -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
 cmake_minimum_required(VERSION 3.16)
-project(testconsole VERSION 0.1.0 LANGUAGES CXX)
+project(testharness VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,45 +17,50 @@ set(CURSES_NEED_NCURSES TRUE)
 find_package(Curses REQUIRED)
 find_package(Threads REQUIRED)
 
+include(cmake/embed_fonts.cmake)
+embed_figlet_fonts("${CMAKE_CURRENT_BINARY_DIR}/figlet_fonts.cpp" small smslant standard slant big)
+
 # the core: model, categories, store, importers, runner - no curses (tested on its own)
-add_library(testconsole_core STATIC
+add_library(testharness_core STATIC
   src/model.cpp
   src/categories.cpp
   src/store.cpp
   src/runner.cpp
+  src/figlet.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/figlet_fonts.cpp
   src/discover/discover.cpp
   src/discover/declared.cpp
   src/discover/python.cpp
   src/discover/ctest.cpp
   src/discover/scripts.cpp
 )
-target_include_directories(testconsole_core PUBLIC include third_party)
-target_link_libraries(testconsole_core PUBLIC Threads::Threads)
-target_compile_options(testconsole_core PRIVATE -Wall -Wextra)
+target_include_directories(testharness_core PUBLIC include third_party)
+target_link_libraries(testharness_core PUBLIC Threads::Threads)
+target_compile_options(testharness_core PRIVATE -Wall -Wextra)
 
 # the program: the screen and the command line
-add_executable(testconsole
+add_executable(testharness
   src/main.cpp
   src/cli.cpp
   src/tui/theme.cpp
   src/tui/app.cpp
   src/tui/dialogs.cpp
 )
-target_include_directories(testconsole PRIVATE src ${CURSES_INCLUDE_DIRS})
-target_link_libraries(testconsole PRIVATE testconsole_core ${CURSES_LIBRARIES})
-target_compile_options(testconsole PRIVATE -Wall -Wextra)
+target_include_directories(testharness PRIVATE src ${CURSES_INCLUDE_DIRS})
+target_link_libraries(testharness PRIVATE testharness_core ${CURSES_LIBRARIES})
+target_compile_options(testharness PRIVATE -Wall -Wextra)
 
-# the console's own tests
+# the harness's own tests
 enable_testing()
-add_executable(testconsole_tests tests/test_console.cpp)
-target_link_libraries(testconsole_tests PRIVATE testconsole_core)
+add_executable(testharness_tests tests/test_harness.cpp)
+target_link_libraries(testharness_tests PRIVATE testharness_core)
 if(NOT APPLE)
-  target_link_libraries(testconsole_tests PRIVATE util)   # forkpty (on macOS it is in libSystem)
+  target_link_libraries(testharness_tests PRIVATE util)   # forkpty (on macOS it is in libSystem)
 endif()
-target_compile_definitions(testconsole_tests PRIVATE
-  TC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
-  TC_PROGRAM="$<TARGET_FILE:testconsole>")
-add_dependencies(testconsole_tests testconsole)
-add_test(NAME console COMMAND testconsole_tests)
+target_compile_definitions(testharness_tests PRIVATE
+  TH_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+  TH_PROGRAM="$<TARGET_FILE:testharness>")
+add_dependencies(testharness_tests testharness)
+add_test(NAME harness COMMAND testharness_tests)
 
-install(TARGETS testconsole RUNTIME DESTINATION bin)
+install(TARGETS testharness RUNTIME DESTINATION bin)

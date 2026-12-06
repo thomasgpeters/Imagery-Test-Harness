@@ -1,12 +1,12 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
-#include "testconsole/model.h"
+#include "testharness/model.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
 
-namespace tc {
+namespace th {
 
 bool status::failed(const std::string& s) { return s == fail || s == error || s == timeout; }
 
@@ -70,12 +70,13 @@ void from_json(const nlohmann::json& j, Result& r) {
 }
 
 void to_json(nlohmann::json& j, const Suite& s) {
-    j = {{"name", s.name}, {"root", s.root}, {"imported", s.imported}, {"notes", s.notes},
+    j = {{"name", s.name}, {"title", s.title}, {"root", s.root}, {"imported", s.imported}, {"notes", s.notes},
          {"categories", s.categories}, {"cases", s.cases}};
 }
 
 void from_json(const nlohmann::json& j, Suite& s) {
     s.name = get<std::string>(j, "name", "");
+    s.title = get<std::string>(j, "title", "");
     s.root = get<std::string>(j, "root", "");
     s.imported = get<std::string>(j, "imported", "");
     s.notes = get<std::vector<std::string>>(j, "notes", {});
@@ -84,6 +85,8 @@ void from_json(const nlohmann::json& j, Suite& s) {
     if (j.contains("cases") && j["cases"].is_array())
         for (const auto& c : j["cases"]) s.cases.push_back(c.get<TestCase>());
 }
+
+std::string Suite::fullTitle() const { return title.empty() ? name + " Testing Suite" : title; }
 
 std::string nowIso() {
     std::time_t t = std::time(nullptr);
@@ -136,4 +139,4 @@ std::string joinCommand(const std::vector<std::string>& argv) {
     return out;
 }
 
-}  // namespace tc
+}  // namespace th

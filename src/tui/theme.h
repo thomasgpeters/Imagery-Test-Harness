@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace tc::tui {
+namespace th::tui {
 
 enum class Role {
     Text, Dim, Title, Border, FocusBorder, Cursor, CursorDim, Checked,
@@ -19,6 +19,8 @@ enum class Role {
     Button, ButtonFocus, ButtonOff, Status, StatusProblem,
     Tab, TabOn,
     Dialog, DialogTitle, DialogCursor, DialogValue, Shadow,
+    Banner1, Banner2, Banner3, Banner4, Banner5, Banner6,     // the FIGlet banner's rows (one colour, or a rainbow)
+    Progress, ProgressEmpty,                                  // the run's progress bar
     Count
 };
 
@@ -36,4 +38,4 @@ private:
     int attrs_[static_cast<int>(Role::Count)] = {};
 };
 
-}  // namespace tc::tui
+}  // namespace th::tui

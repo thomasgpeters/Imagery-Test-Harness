@@ -9,25 +9,56 @@
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
-#include "testconsole/categories.h"
-#include "testconsole/discover.h"
-#include "testconsole/runner.h"
+#include "testharness/categories.h"
+#include "testharness/discover.h"
+#include "testharness/figlet.h"
+#include "testharness/runner.h"
 #include "tui/dialogs.h"
 #include "tui/theme.h"
 
-namespace tc::tui {
+namespace th::tui {
 
 namespace {
 
-const std::vector<std::string> kButtons = {"Test Selected", "Test All", "Test Failed", "Stop", "Import",
-                                           "Add Project", "Category", "Settings", "Quit"};
-const char* kKeys = "Space select  a all  n none  Enter run one  s selected  t all  f failed  x stop  "
-                    "Left/Right suite  g category  i import  p add  D remove  / filter  , settings  q quit";
-const char kSpinner[] = "|/-\\";
+const std::vector<std::string> kButtons = {"Test Selected", "Test All", "Test Failed", "Stop", "Add Suite",
+                                           "Load Suites", "Reload", "Category", "Settings", "Quit"};
+// shorter labels for a narrow window
+const std::map<std::string, std::string> kShort = {{"Test Selected", "Selected"}, {"Test All", "All"},
+                                                   {"Test Failed", "Failed"}, {"Add Suite", "Add"},
+                                                   {"Load Suites", "Load"}};
+const char* kKeys = "Space select  a all  Enter run one  s selected  t all  f failed  x stop  Left/Right category  "
+                    "p add suite  L load suites  i reload  r rename  g category  / filter  , settings  q quit";
+
+// the spinner beside a running case, ASCII (Settings: Spinner)
+std::string spinFrame(const std::string& style, int i) {
+    if (style == "bounce") {
+        static const char* f[] = {"[=   ]", "[ =  ]", "[  = ]", "[   =]", "[  = ]", "[ =  ]"};
+        return f[i % 6];
+    }
+    if (style == "dots") {
+        static const char* f[] = {".  ", ".. ", "...", " ..", "  .", "   "};
+        return f[i % 6];
+    }
+    if (style == "pulse") {
+        static const char f[] = ".oOo";
+        return std::string(1, f[i % 4]);
+    }
+    static const char f[] = "|/-\\";
+    return std::string(1, f[i % 4]);
+}
+
+std::string clock(double seconds) {
+    int t = static_cast<int>(seconds);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%d:%02d", t / 60, t % 60);
+    return buf;
+}
 constexpr int kBadgeW = 10;
 const std::string kAll = "All";
 
@@ -63,13 +94,13 @@ Role textRole(const std::string& s) {
     return Role::Pending;
 }
 
-std::string badgeText(const std::string& s, int spin) {
+std::string badgeText(const std::string& s, const std::string& frame) {
     if (s == status::pass) return "PASS";
     if (s == status::fail) return "FAIL";
     if (s == status::error) return "ERROR";
     if (s == status::timeout) return "TIMEOUT";
     if (s == status::stopped) return "STOPPED";
-    if (s == status::running) return std::string("RUN ") + kSpinner[spin % 4];
+    if (s == status::running) return "RUN " + frame;
     return "untested";
 }
 
@@ -91,13 +122,22 @@ private:
     std::map<std::string, int> categoryCounts();
     std::vector<std::string> tabs();
     std::set<std::string>& checked();
-    void say(const std::string& text, bool problem = false) { message_ = text; problem_ = problem; }
+    void say(const std::string& text, bool problem = false) {
+        message_ = text;
+        messageRole_ = problem ? Role::StatusProblem : Role::Status;
+    }
+    void flash(const std::string& text, Role role) { message_ = text; messageRole_ = role; }
+    std::string spinner() const { return spinFrame(pref("spinner"), spin_); }
+    bool celebrating() const { return !celebrate_.empty() && std::chrono::steady_clock::now() < celebrateUntil_; }
+    std::vector<std::string> bannerLines(int maxWidth);
     void saveSettings();
     std::string pref(const std::string& key) const;
 
     // drawing
     void draw();
     void drawTitle(int w);
+    void drawBanner(int y, int w, const std::vector<std::string>& lines);
+    void drawProgress(int y, int x, int width);
     void drawTabs(int y, int w);
     void drawProjects(const Rect& r);
     void drawCases(const Rect& r);
@@ -110,8 +150,11 @@ private:
     void press(const std::string& button);
     void runCases(std::vector<TestCase> cases, const std::string& what);
     bool pump();                                    // true when something changed
-    void importFolder(const std::string& folder, const std::string& name = "");
-    void addProject();
+    void importFolder(const std::string& folder, const std::string& name = "", const std::string& title = "");
+    void addSuite();
+    void loadSuites();
+    void reloadAll();
+    void renameSuite();
     void removeProject();
     void setCategory();
     void settings();
@@ -138,7 +181,12 @@ private:
     std::string focus_ = "cases";                       // projects | cases | buttons
     int button_ = 0;
     std::string message_;
-    bool problem_ = false;
+    Role messageRole_ = Role::Status;
+    std::chrono::steady_clock::time_point runStarted_;
+    std::string celebrate_;                             // ALL PASSED / 3 FAILED, in the banner for a while
+    Role celebrateRole_ = Role::Pass;
+    std::chrono::steady_clock::time_point celebrateUntil_;
+    std::map<std::string, std::optional<figlet::Font>> fonts_;
     int spin_ = 0;
     bool quit_ = false;
     Rect projectsRect_, casesRect_, outputRect_;
@@ -149,6 +197,15 @@ private:
 
 // --- settings ---
 
+// the FIGlet fonts to choose from: small first (the default), the built-in ones, the system's, then off
+std::vector<std::string> bannerChoices() {
+    auto names = figlet::fontNames();
+    names.erase(std::remove(names.begin(), names.end(), "small"), names.end());
+    names.insert(names.begin(), "small");
+    names.push_back("off");
+    return names;
+}
+
 std::vector<Setting> settingList() {
     return {
         {"theme", "Theme", themeNames(), 0},
@@ -157,6 +214,9 @@ std::vector<Setting> settingList() {
         {"kind", "Kind column", {"shown", "hidden"}, 0},
         {"file", "File column", {"shown", "hidden"}, 0},
         {"after", "After a run", {"stay", "go to first failure"}, 0},
+        {"banner", "Banner font", bannerChoices(), 0},
+        {"spinner", "Spinner", {"line", "bounce", "dots", "pulse"}, 0},
+        {"celebrate", "End of a run", {"banner", "status line"}, 0},
     };
 }
 
@@ -169,7 +229,7 @@ App::App(const Store& store) : store_(store) {
     }
     palette_.apply(prefs_["theme"]);
     suites_ = store_.suites();
-    std::string last = s.value("project", "");
+    std::string last = s.value("suite", "");
     for (std::size_t i = 0; i < suites_.size(); ++i) {
         if (suites_[i].name == last) project_ = static_cast<int>(i);
         results_[suites_[i].name] = store_.results(suites_[i].name);
@@ -178,7 +238,7 @@ App::App(const Store& store) : store_(store) {
         for (auto it = s["checked"].begin(); it != s["checked"].end(); ++it)
             if (it.value().is_array())
                 for (const auto& id : it.value()) if (id.is_string()) checked_[it.key()].insert(id.get<std::string>());
-    tab_ = s.value("suite", kAll);
+    tab_ = s.value("category", kAll);
     if (auto* su = suite(); su && !su->notes.empty()) say(su->notes[0]);
 }
 
@@ -190,8 +250,8 @@ std::string App::pref(const std::string& key) const {
 void App::saveSettings() {
     auto s = store_.settings();
     for (const auto& [k, v] : prefs_) s[k] = v;
-    s["project"] = suite() ? suite()->name : "";
-    s["suite"] = tab_;
+    s["suite"] = suite() ? suite()->name : "";
+    s["category"] = tab_;
     nlohmann::json c = nlohmann::json::object();
     for (const auto& [name, ids] : checked_)
         if (!ids.empty()) c[name] = std::vector<std::string>(ids.begin(), ids.end());
@@ -219,7 +279,7 @@ std::vector<std::string> App::tabs() {
     std::vector<std::string> list = {kAll};
     auto counts = categoryCounts();
     for (const auto& c : categories()) if (counts[c]) list.push_back(c);
-    for (const auto& [c, n] : counts)                      // a category typed in testconsole.json
+    for (const auto& [c, n] : counts)                      // a category typed in testharness.json
         if (n && std::find(list.begin(), list.end(), c) == list.end()) list.push_back(c);
     return list;
 }
@@ -252,30 +312,39 @@ void App::draw() {
         return;
     }
     drawTitle(w);
-    drawTabs(1, w);
+    // the banner when the window has room for it: rows for the banner, the rest keeps at least 16
+    std::vector<std::string> banner;
+    if (pref("banner") != "off" && h >= 30) {
+        banner = bannerLines(w - 2);
+        if (static_cast<int>(banner.size()) > h - 24) banner.clear();
+    }
+    int bh = banner.empty() ? 0 : static_cast<int>(banner.size()) + 1;
+    if (bh) drawBanner(1, w, banner);
+    drawTabs(1 + bh, w);
     int leftW = std::max(18, std::min(30, w / 5));
     int share = pref("output") == "large" ? 9 : pref("output") == "small" ? 4 : 6;
-    int outH = std::max(5, (h - 5) * share / 15);
-    int topH = h - 4 - outH - 1;
-    projectsRect_ = {2, 0, topH, leftW};
-    casesRect_ = {2, leftW, topH, w - leftW};
-    outputRect_ = {2 + topH, 0, outH, w};
+    int outH = std::max(5, (h - 5 - bh) * share / 15);
+    int topH = h - 4 - bh - outH - 1;
+    projectsRect_ = {2 + bh, 0, topH, leftW};
+    casesRect_ = {2 + bh, leftW, topH, w - leftW};
+    outputRect_ = {2 + bh + topH, 0, outH, w};
     drawProjects(projectsRect_);
     drawCases(casesRect_);
     drawOutput(outputRect_);
     drawButtons(h - 2);
     put(h - 1, 0, " " + (message_.empty() ? std::string(kKeys) : message_),
-        palette_(problem_ ? Role::StatusProblem : Role::Status), w);
+        palette_(message_.empty() ? Role::Status : messageRole_), w);
     refresh();
 }
 
 void App::drawTitle(int w) {
     put(0, 0, "", palette_(Role::Status), w);
-    put(0, 1, "Imagery Test Console", palette_(Role::Status) | A_BOLD);
-    int x = 24;
+    put(0, 1, "Imagery Testing Harness", palette_(Role::Status) | A_BOLD);
+    int x = 27;
     if (auto* s = suite()) {
-        put(0, x, s->name, palette_(Role::Status));
-        x += static_cast<int>(s->name.size()) + 3;
+        std::string t = w >= 120 ? s->fullTitle() : s->name;
+        put(0, x, t, palette_(Role::Status));
+        x += static_cast<int>(t.size()) + 3;
         int pass = 0, fail = 0, running = 0, untested = 0;
         for (const auto& c : s->cases) {
             auto st = result(c).status;
@@ -291,12 +360,89 @@ void App::drawTitle(int w) {
             put(0, x, text, n ? palette_(role) : palette_(Role::Status));
             x += static_cast<int>(text.size()) + 1;
         }
-        if (runner_.busy())
-            put(0, x, " " + std::to_string(std::min(queueDone_ + 1, queueTotal_)) + " of " +
-                std::to_string(queueTotal_) + " ", palette_(Role::Status));
+        int room = w - x - 18;
+        if (runner_.busy() && room >= 34) drawProgress(0, x, std::min(room, 50));
     }
     std::string theme = "theme: " + palette_.name() + " ";
     put(0, w - static_cast<int>(theme.size()) - 1, theme, palette_(Role::Status));
+}
+
+std::vector<std::string> App::bannerLines(int maxWidth) {
+    std::string text = celebrating() ? celebrate_ : suite() ? suite()->name : "Imagery Testing";
+    for (const std::string& name : {pref("banner"), std::string("small")}) {
+        auto it = fonts_.find(name);
+        if (it == fonts_.end()) it = fonts_.emplace(name, figlet::load(name)).first;
+        if (!it->second) continue;
+        auto lines = it->second->render(text);
+        std::size_t widest = 0;
+        for (const auto& l : lines) widest = std::max(widest, l.size());
+        if (static_cast<int>(widest) <= maxWidth && !lines.empty()) return lines;
+    }
+    return {};
+}
+
+// the banner (the suite's short name, or the end of a run) and, beside it, the suite and the run as it goes
+void App::drawBanner(int y, int w, const std::vector<std::string>& lines) {
+    static const Role rows[] = {Role::Banner1, Role::Banner2, Role::Banner3, Role::Banner4, Role::Banner5,
+                                Role::Banner6};
+    bool party = celebrating();
+    std::size_t widest = 0;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        Role role = party ? celebrateRole_ : rows[i % 6];
+        put(y + static_cast<int>(i), 2, lines[i], palette_(role));
+        widest = std::max(widest, lines[i].size());
+    }
+    int x = static_cast<int>(widest) + 6;
+    int room = w - x - 2;
+    auto* s = suite();
+    if (room < 30 || !s) return;
+    put(y, x, s->fullTitle(), palette_(Role::Title), room);
+    put(y + 1, x, s->root, palette_(Role::Dim), room);
+    if (runner_.busy() && runningSuite_ == s->name) {
+        drawProgress(y + 2, x, std::min(room, 60));
+        std::string current = runner_.current();
+        for (const auto& c : s->cases)
+            if (c.id == current) {
+                double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - started_).count();
+                put(y + 3, x, spinner() + " ", palette_(Role::Running));
+                put(y + 3, x + static_cast<int>(spinner().size()) + 1, c.name + "  " + fmt("%.1fs", secs),
+                    palette_(Role::Running), room - static_cast<int>(spinner().size()) - 1);
+            }
+    } else {
+        int pass = 0, fail = 0, run = 0;
+        std::string when;
+        for (const auto& c : s->cases) {
+            auto r = result(c);
+            if (r.status == status::pass) ++pass;
+            if (status::failed(r.status)) ++fail;
+            if (r.status != status::untested) ++run;
+            when = std::max(when, r.finished);
+        }
+        if (!run) put(y + 2, x, "Not run yet: t tests all " + std::to_string(s->cases.size()) + ".", palette_(Role::Dim), room);
+        else {
+            std::string line = "Last run: " + std::to_string(pass) + " pass, " + std::to_string(fail) + " fail";
+            put(y + 2, x, line, palette_(fail ? Role::Fail : Role::Pass), room);
+            if (!when.empty()) put(y + 2, x + static_cast<int>(line.size()), "  " + when, palette_(Role::Dim),
+                                   room - static_cast<int>(line.size()));
+        }
+    }
+}
+
+// [##########..........] 7 of 12  58%  0:14, a spinner at its end
+void App::drawProgress(int y, int x, int width) {
+    int done = std::min(queueDone_, queueTotal_);
+    int pct = queueTotal_ ? done * 100 / queueTotal_ : 0;
+    std::string tail = " " + std::to_string(std::min(done + 1, queueTotal_)) + " of " + std::to_string(queueTotal_) +
+                       "  " + std::to_string(pct) + "%  " +
+                       clock(std::chrono::duration<double>(std::chrono::steady_clock::now() - runStarted_).count()) +
+                       " " + spinFrame("line", spin_);
+    int barW = std::max(6, width - static_cast<int>(tail.size()) - 2);
+    int filled = queueTotal_ ? barW * done / queueTotal_ : 0;
+    put(y, x, "[", palette_(Role::Text));
+    put(y, x + 1, std::string(static_cast<std::size_t>(filled), '#'), palette_(Role::Progress));
+    put(y, x + 1 + filled, std::string(static_cast<std::size_t>(barW - filled), '.'), palette_(Role::ProgressEmpty));
+    put(y, x + 1 + barW, "]", palette_(Role::Text));
+    put(y, x + 2 + barW, tail, palette_(Role::Running));
 }
 
 void App::drawTabs(int y, int w) {
@@ -313,15 +459,16 @@ void App::drawTabs(int y, int w) {
         put(y, x, text, palette_(t == tab_ ? Role::TabOn : Role::Tab));
         x += static_cast<int>(text.size()) + 1;
     }
-    put(y, w - 17, "test suites  < >", palette_(Role::Dim));
+    put(y, w - 17, " categories < >", palette_(Role::Dim));
 }
 
 void App::drawProjects(const Rect& r) {
     frame(r.y, r.x, r.h, r.w, palette_(focus_ == "projects" ? Role::FocusBorder : Role::Border));
-    put(r.y, r.x + 2, " Projects ", palette_(Role::Title));
+    put(r.y, r.x + 2, " Testing Suites ", palette_(Role::Title));
     if (suites_.empty()) {
         put(r.y + 1, r.x + 2, "None yet:", palette_(Role::Dim));
-        put(r.y + 2, r.x + 2, "Add Project (p)", palette_(Role::Dim));
+        put(r.y + 2, r.x + 2, "Add Suite (p)", palette_(Role::Dim));
+        put(r.y + 3, r.x + 2, "Load Suites (L)", palette_(Role::Dim));
         return;
     }
     for (int i = 0; i < static_cast<int>(suites_.size()) && i < r.h - 2; ++i) {
@@ -331,12 +478,14 @@ void App::drawProjects(const Rect& r) {
         put(r.y + 1 + i, r.x + 1, std::string(on ? " > " : "   ") + s.name, palette_(role), r.w - 2);
         bool failed = false;
         for (const auto& [id, res] : results_[s.name]) failed = failed || status::failed(res.status);
-        if (failed) put(r.y + 1 + i, r.x + r.w - 3, "!", palette_(Role::Fail));
+        if (s.name == runningSuite_ && runner_.busy())
+            put(r.y + 1 + i, r.x + r.w - 3, spinFrame("line", spin_), palette_(Role::Running));
+        else if (failed) put(r.y + 1 + i, r.x + r.w - 3, "!", palette_(Role::Fail));
     }
 }
 
 void App::badge(int y, int x, const std::string& st, int baseAttr, bool onCursor) {
-    std::string text = badgeText(st, spin_);
+    std::string text = badgeText(st, spinner());
     if (pref("badges") == "badges") put(y, x, centre(text, kBadgeW), palette_(badgeRole(st)));
     else put(y, x, text, onCursor ? baseAttr : palette_(textRole(st)), kBadgeW);
 }
@@ -347,22 +496,23 @@ void App::drawCases(const Rect& r) {
     std::string title = " Test cases: " + std::to_string(cases.size());
     if (s && cases.size() != s->cases.size()) title += " of " + std::to_string(s->cases.size());
     title += " (" + std::to_string(checked().size()) + " selected)";
-    if (tab_ != kAll) title += "  suite: " + tab_;
+    if (tab_ != kAll) title += "  category: " + tab_;
     if (!filter_.empty()) title += "  filter: " + filter_;
     title += " ";
     frame(r.y, r.x, r.h, r.w, palette_(focus_ == "cases" ? Role::FocusBorder : Role::Border));
     put(r.y, r.x + 2, title.substr(0, static_cast<std::size_t>(std::max(0, r.w - 4))), palette_(Role::Title));
     int rows = r.h - 2;
     if (cases.empty()) {
-        put(r.y + 1, r.x + 2, s ? "No test cases here. Import (i) reads the project again; All shows every suite."
-                                : "Add a project (p): its folder; its tests are imported.", palette_(Role::Dim), r.w - 4);
+        put(r.y + 1, r.x + 2, s ? "No test cases here. Reload (i) reads the application again; All shows every category."
+                                : "Add Suite (p): an application's folder, its tests imported. Load Suites (L): many at once.",
+            palette_(Role::Dim), r.w - 4);
         return;
     }
     cursor_ = std::max(0, std::min(cursor_, static_cast<int>(cases.size()) - 1));
     if (cursor_ < top_) top_ = cursor_;
     if (cursor_ >= top_ + rows) top_ = cursor_ - rows + 1;
     bool showKind = pref("kind") == "shown", showFile = pref("file") == "shown";
-    int xTime = r.x + 7 + kBadgeW, xCat = xTime + 8, xKind = xCat + 11;
+    int xTime = r.x + 7 + kBadgeW, xCat = xTime + 8, xKind = xCat + 12;
     int xName = xKind + (showKind ? 10 : 0);
     int room = r.x + r.w - 2 - xName;
     int nameW = showFile ? std::max(16, room * 3 / 5) : room;
@@ -378,9 +528,10 @@ void App::drawCases(const Rect& r) {
         put(y, r.x + 2, isChecked ? "[x]" : "[ ]", on ? base : palette_(isChecked ? Role::Checked : Role::Text));
         badge(y, r.x + 6, res.status, base, on);
         if (res.status != status::untested) put(y, xTime, fmt("%5.1fs", res.seconds), base);
-        put(y, xCat, s->categoryOf(c).substr(0, 10), on ? base : palette_(Role::Title));
+        put(y, xCat, s->categoryOf(c).substr(0, 11), on ? base : palette_(Role::Title));
         if (showKind) put(y, xKind, c.kind.substr(0, 9), on ? base : palette_(Role::Dim));
-        put(y, xName, c.name, base, nameW);
+        bool running = res.status == status::running;
+        put(y, xName, (running ? "> " : "") + c.name, running && !on ? palette_(Role::Running) : base, nameW);
         if (showFile)
             put(y, xName + nameW + 1, c.group, on ? base : palette_(Role::Dim),
                 std::max(0, r.x + r.w - 2 - (xName + nameW + 1)));
@@ -402,7 +553,7 @@ void App::drawOutput(const Rect& r) {
     std::string title = " Output: " + c.name.substr(0, static_cast<std::size_t>(std::max(0, r.w - 50))) + "  ";
     put(r.y, r.x + 2, title, palette_(Role::Title));
     int bx = r.x + 2 + static_cast<int>(title.size());
-    put(r.y, bx, centre(badgeText(res.status, spin_), kBadgeW), palette_(badgeRole(res.status)));
+    put(r.y, bx, centre(badgeText(res.status, spinner()), kBadgeW), palette_(badgeRole(res.status)));
     std::string extra;
     if (res.exitCode && res.status != status::running) extra += "  exit " + std::to_string(*res.exitCode);
     if (!res.finished.empty() && res.status != status::running) extra += "  " + res.finished;
@@ -446,15 +597,28 @@ void App::drawOutput(const Rect& r) {
 
 void App::drawButtons(int y) {
     buttonRects_.clear();
+    int w = getmaxx(stdscr);
+    // the widest form that fits: [ Label ], [Label], then the short labels
+    auto text = [](const std::string& label, int form) {
+        std::string l = form == 2 && kShort.count(label) ? kShort.at(label) : label;
+        return form == 0 ? "[ " + l + " ]" : "[" + l + "]";
+    };
+    int form = 0;
+    for (; form < 2; ++form) {
+        int total = 0;
+        for (const auto& b : kButtons) total += static_cast<int>(text(b, form).size()) + 1;
+        if (total < w) break;
+    }
     int x = 1;
     for (int i = 0; i < static_cast<int>(kButtons.size()); ++i) {
         const auto& label = kButtons[static_cast<std::size_t>(i)];
-        std::string text = "[ " + label + " ]";
+        std::string t = text(label, form);
+        if (x + static_cast<int>(t.size()) >= w) break;
         Role role = !enabled(label) ? Role::ButtonOff
                     : (focus_ == "buttons" && i == button_) ? Role::ButtonFocus : Role::Button;
-        put(y, x, text, palette_(role));
-        buttonRects_.emplace_back(y, x, static_cast<int>(text.size()), label);
-        x += static_cast<int>(text.size()) + 1;
+        put(y, x, t, palette_(role));
+        buttonRects_.emplace_back(y, x, static_cast<int>(t.size()), label);
+        x += static_cast<int>(t.size()) + 1;
     }
 }
 
@@ -470,7 +634,8 @@ bool App::enabled(const std::string& b) {
         return false;
     }
     if (b == "Stop") return busy;
-    if (b == "Import") return suite() && !busy;
+    if (b == "Reload") return suite() && !busy;
+    if (b == "Add Suite" || b == "Load Suites") return !busy;
     if (b == "Category") return !shown().empty();
     return true;
 }
@@ -490,7 +655,7 @@ void App::press(const std::string& b) {
     } else if (b == "Test All") {
         std::vector<TestCase> cases;
         for (const auto* c : shown()) cases.push_back(*c);
-        runCases(cases, tab_ == kAll ? "Testing all" : "Testing the " + tab_ + " suite");
+        runCases(cases, tab_ == kAll ? "Testing all" : "Testing the " + tab_ + " cases");
     } else if (b == "Test Failed") {
         std::vector<TestCase> cases;
         for (const auto& c : s->cases) if (status::failed(result(c).status)) cases.push_back(c);
@@ -499,10 +664,12 @@ void App::press(const std::string& b) {
         runner_.stop();
         stopAsked_ = true;
         say("Stopping ...");
-    } else if (b == "Import") {
-        importFolder(s->root, s->name);
-    } else if (b == "Add Project") {
-        addProject();
+    } else if (b == "Reload") {
+        importFolder(s->root, s->name, s->title);
+    } else if (b == "Add Suite") {
+        addSuite();
+    } else if (b == "Load Suites") {
+        loadSuites();
     } else if (b == "Category") {
         setCategory();
     } else if (b == "Settings") {
@@ -522,6 +689,8 @@ void App::runCases(std::vector<TestCase> cases, const std::string& what) {
     queueTotal_ = static_cast<int>(cases.size());
     queueDone_ = 0;
     stopAsked_ = false;
+    runStarted_ = std::chrono::steady_clock::now();
+    celebrate_.clear();
     int n = queueTotal_;
     runner_.start(std::move(cases), s->root);
     say(what + ": " + std::to_string(n) + (n == 1 ? " case." : " cases."));
@@ -542,12 +711,22 @@ bool App::pump() {
                 live_[e.id] += e.text;
                 if (live_[e.id].size() > kOutputLimit) live_[e.id].erase(0, live_[e.id].size() - kOutputLimit);
                 break;
-            case RunEvent::Done:
+            case RunEvent::Done: {
                 results[e.id] = e.result;
                 live_.erase(e.id);
                 ++queueDone_;
                 store_.saveResults(runningSuite_, results);
+                // each result announced as it comes: PASS on green, FAIL on red
+                std::string name;
+                if (auto it = std::find_if(suites_.begin(), suites_.end(),
+                                           [&](const Suite& x) { return x.name == runningSuite_; }); it != suites_.end())
+                    for (const auto& c : it->cases) if (c.id == e.id) name = c.name;
+                const auto& st = e.result.status;
+                flash(" " + badgeText(st, "") + "  " + name + "  " + fmt("%.1fs", e.result.seconds) + "   (" +
+                      std::to_string(queueDone_) + " of " + std::to_string(queueTotal_) + ")",
+                      st == status::pass ? Role::BadgePass : status::failed(st) ? Role::BadgeFail : Role::BadgeRunning);
                 break;
+            }
             case RunEvent::Idle: {
                 int pass = 0, fail = 0;
                 bool stopped = stopAsked_;
@@ -557,8 +736,17 @@ bool App::pump() {
                     if (status::failed(r.status)) ++fail;
                 }
                 store_.saveResults(runningSuite_, results);
-                say(std::string(stopped ? "Stopped: " : "Done: ") + std::to_string(pass) + " pass, " + std::to_string(fail) + " fail (" + runningSuite_ +
-                    ").", fail > 0);
+                double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - runStarted_).count();
+                std::string line = std::string(stopped ? "Stopped: " : "Done: ") + std::to_string(pass) + " pass, " +
+                                   std::to_string(fail) + " fail in " + clock(took) + " (" + runningSuite_ + ").";
+                if (stopped) say(line);
+                else flash(" " + line + (fail ? "" : "  All passed."), fail ? Role::BadgeFail : Role::BadgePass);
+                // the end of the run in the banner, for a few seconds
+                if (pref("celebrate") == "banner") {
+                    celebrate_ = stopped ? "STOPPED" : fail ? std::to_string(fail) + " FAILED" : "ALL PASSED";
+                    celebrateRole_ = stopped ? Role::Running : fail ? Role::Fail : Role::Pass;
+                    celebrateUntil_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                }
                 if (fail && pref("after") == "go to first failure" && suite() && suite()->name == runningSuite_) {
                     auto list = shown();
                     for (std::size_t i = 0; i < list.size(); ++i)
@@ -582,12 +770,12 @@ bool App::pump() {
     return !events.empty();
 }
 
-void App::importFolder(const std::string& folder, const std::string& name) {
-    say("Importing " + folder + " ...");
+void App::importFolder(const std::string& folder, const std::string& name, const std::string& title) {
+    say("Reading " + folder + " ...");
     draw();
     Suite imported;
     try {
-        imported = importProject(folder, name);
+        imported = importProject(folder, name, title);
     } catch (const std::exception& e) {
         say(e.what(), true);
         return;
@@ -607,21 +795,130 @@ void App::importFolder(const std::string& folder, const std::string& name) {
     cursor_ = top_ = 0;
     tab_ = kAll;
     saveSettings();
-    say("Imported " + std::to_string(imported.cases.size()) + " test cases from " + imported.name + "." +
+    say(imported.fullTitle() + ": " + std::to_string(imported.cases.size()) + " test cases." +
         (imported.notes.empty() ? "" : "  " + imported.notes[0]), imported.cases.empty());
 }
 
-void App::addProject() {
+// one application: its folder, then its names (proposed from testharness.json or the folder)
+void App::addSuite() {
     const char* home = std::getenv("HOME");
-    auto folder = promptDialog(palette_, "Add Project", "The project's folder: its test cases are imported.",
+    auto folder = promptDialog(palette_, "Add Suite", "The application's folder: its test cases become a testing suite.",
                                std::string(home ? home : "") + "/", true, [this] { draw(); });
-    if (folder && !folder->empty()) importFolder(*folder);
+    if (!folder || folder->empty()) return;
+    std::string root;
+    SuiteNames names;
+    try {
+        Suite probe = importProject(*folder);
+        root = probe.root;
+        names = {probe.name, probe.title};
+    } catch (const std::exception& e) {
+        say(e.what(), true);
+        return;
+    }
+    for (const auto& old : suites_)
+        if (old.root == root) names = {old.name, old.fullTitle()};      // loaded already: its names kept
+    auto name = promptDialog(palette_, "Add Suite", "Its short name (the list and the banner):", names.name, false,
+                             [this] { draw(); });
+    if (!name) return;
+    auto title = promptDialog(palette_, "Add Suite", "Its full name:", names.title, false, [this] { draw(); });
+    if (!title) return;
+    importFolder(root, name->empty() ? names.name : *name, title->empty() ? names.title : *title);
 }
+
+// many applications at once: the folder that holds them, then a list to tick
+void App::loadSuites() {
+    std::string start;
+    if (auto* s = suite()) start = std::filesystem::path(s->root).parent_path().string() + "/";
+    else if (const char* home = std::getenv("HOME")) start = std::string(home) + "/";
+    auto folder = promptDialog(palette_, "Load Suites", "The folder that holds your applications (each one a suite):",
+                               start, true, [this] { draw(); });
+    if (!folder || folder->empty()) return;
+    say("Looking for applications in " + *folder + " ...");
+    draw();
+    std::vector<Suite> found;
+    try {
+        found = scanForSuites(*folder);
+    } catch (const std::exception& e) {
+        say(e.what(), true);
+        return;
+    }
+    if (found.empty()) { say("No applications in " + *folder + ".", true); return; }
+    std::vector<std::string> rows, marks;
+    std::vector<bool> ticked;
+    std::size_t nameW = 0;
+    for (auto& f : found) {
+        for (const auto& old : suites_)
+            if (old.root == f.root) { f.name = old.name; f.title = old.title; }    // a loaded suite keeps its names
+        nameW = std::max(nameW, f.name.size());
+    }
+    for (const auto& f : found) {
+        bool loaded = std::any_of(suites_.begin(), suites_.end(), [&](const Suite& x) { return x.root == f.root; });
+        std::string n = f.name + std::string(nameW + 2 - f.name.size(), ' ');
+        rows.push_back(n + fmt("%4.0f", static_cast<double>(f.cases.size())) + " cases   " +
+                       std::filesystem::path(f.root).filename().string());
+        marks.push_back(loaded ? "loaded" : f.cases.empty() ? "no tests" : "");
+        ticked.push_back(!loaded && !f.cases.empty());
+    }
+    if (!checklistDialog(palette_, "Load Suites", std::to_string(found.size()) + " applications in " + *folder,
+                         rows, marks, ticked, [this] { draw(); }))
+        return;
+    int n = 0, total = static_cast<int>(std::count(ticked.begin(), ticked.end(), true));
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        if (!ticked[i]) continue;
+        ++n;
+        say("Loading " + std::to_string(n) + " of " + std::to_string(total) + ": " + found[i].fullTitle() + "  " +
+            spinFrame("line", n));
+        draw();
+        importFolder(found[i].root, found[i].name, found[i].title);
+    }
+    if (total) flash(" Loaded " + std::to_string(total) + (total == 1 ? " testing suite." : " testing suites."),
+                     Role::BadgePass);
+}
+
+// every suite read from its application again
+void App::reloadAll() {
+    if (runner_.busy() || suites_.empty()) return;
+    auto list = suites_;
+    int n = 0;
+    for (const auto& s : list) {
+        say("Reloading " + std::to_string(++n) + " of " + std::to_string(list.size()) + ": " + s.name + " ...");
+        draw();
+        importFolder(s.root, s.name, s.title);
+    }
+    flash(" Reloaded " + std::to_string(list.size()) + " testing suites.", Role::BadgePass);
+}
+
+void App::renameSuite() {
+    auto* s = suite();
+    if (!s || runner_.busy()) return;
+    auto name = promptDialog(palette_, "Rename Suite", "Its short name (the list and the banner):", s->name, false,
+                             [this] { draw(); });
+    if (!name || name->empty()) return;
+    auto title = promptDialog(palette_, "Rename Suite", "Its full name:", s->fullTitle(), false, [this] { draw(); });
+    if (!title) return;
+    if (*name != s->name && std::any_of(suites_.begin(), suites_.end(), [&](const Suite& x) { return x.name == *name; })) {
+        say("There is a suite named " + *name + " already.", true);
+        return;
+    }
+    std::string old = s->name;
+    s->name = *name;
+    s->title = *title;
+    store_.renameSuite(old, *s);
+    if (old != s->name) {
+        results_[s->name] = results_[old];
+        results_.erase(old);
+        checked_[s->name] = checked_[old];
+        checked_.erase(old);
+    }
+    saveSettings();
+    say("Renamed: " + s->fullTitle() + ".");
+}
+
 
 void App::removeProject() {
     auto* s = suite();
     if (!s || runner_.busy()) return;
-    if (!confirmDialog(palette_, "Remove Project", "Remove " + s->name + " from the console? (its folder stays)",
+    if (!confirmDialog(palette_, "Remove Suite", "Remove " + s->fullTitle() + "? (the application is not touched)",
                        [this] { draw(); }))
         return;
     std::string name = s->name;
@@ -642,14 +939,14 @@ void App::setCategory() {
     std::vector<const TestCase*> targets;
     for (const auto* c : cases) if (checked().count(c->id)) targets.push_back(c);
     if (targets.empty()) targets.push_back(cases[static_cast<std::size_t>(cursor_)]);
-    std::string intro = targets.size() == 1 ? "The test suite of " + targets[0]->name
-                                            : "The test suite of the " + std::to_string(targets.size()) + " selected";
+    std::string intro = targets.size() == 1 ? "The category of " + targets[0]->name
+                                            : "The category of the " + std::to_string(targets.size()) + " selected";
     auto chosen = pickDialog(palette_, "Category", intro, categories(), s->categoryOf(*targets[0]), [this] { draw(); });
     if (!chosen) return;
     for (const auto* c : targets) s->categories[c->id] = *chosen;
     store_.saveSuite(*s);
     say(std::to_string(targets.size()) + (targets.size() == 1 ? " case" : " cases") + " now in " + *chosen +
-        " (kept when the project is imported again).");
+        " (kept when the suite is reloaded).");
 }
 
 void App::settings() {
@@ -665,7 +962,7 @@ void App::settings() {
     auto sample = [this](int y, int x) {
         bool badges = prefs_["badges"] == "badges";
         for (const auto& st : {status::pass, status::fail, status::untested, status::running}) {
-            std::string text = badgeText(st, 0);
+            std::string text = badgeText(st, spinFrame(prefs_["spinner"], 0));
             if (badges) put(y, x, centre(text, kBadgeW), palette_(badgeRole(st)));
             else put(y, x, text, palette_(textRole(st)), kBadgeW);
             x += kBadgeW + 1;
@@ -709,8 +1006,11 @@ void App::key(int ch) {
         case 't': press("Test All"); return;
         case 'f': press("Test Failed"); return;
         case 'x': press("Stop"); return;
-        case 'i': press("Import"); return;
-        case 'p': press("Add Project"); return;
+        case 'i': press("Reload"); return;
+        case 'I': reloadAll(); return;
+        case 'p': press("Add Suite"); return;
+        case 'L': press("Load Suites"); return;
+        case 'r': renameSuite(); return;
         case 'g': press("Category"); return;
         case 'D': removeProject(); return;
         case '<': moveTab(-1); return;
@@ -837,6 +1137,7 @@ void App::loop() {
         bool busy = runner_.busy();
         if (pump()) dirty = true;
         if (busy) { ++spin_; dirty = true; }
+        if (!celebrate_.empty() && !celebrating()) { celebrate_.clear(); dirty = true; }
         if (dirty) { draw(); dirty = false; }
         int ch = getch();
         if (ch == ERR) { dirty = dirty || busy; continue; }
@@ -865,11 +1166,11 @@ int run(const Store& store) {
         app.loop();
     } catch (const std::exception& e) {
         endwin();
-        std::fprintf(stderr, "testconsole: %s\n", e.what());
+        std::fprintf(stderr, "testharness: %s\n", e.what());
         return 1;
     }
     endwin();
     return code;
 }
 
-}  // namespace tc::tui
+}  // namespace th::tui

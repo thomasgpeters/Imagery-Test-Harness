@@ -1,6 +1,6 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
-#include "testconsole/runner.h"
+#include "testharness/runner.h"
 
 #include <cerrno>
 #include <chrono>
@@ -15,7 +15,7 @@
 
 namespace fs = std::filesystem;
 
-namespace tc {
+namespace th {
 
 namespace {
 
@@ -214,4 +214,4 @@ void Runner::run(std::vector<TestCase> cases, std::string root) {
     busy_ = false;
 }
 
-}  // namespace tc
+}  // namespace th

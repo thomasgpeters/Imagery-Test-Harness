@@ -1,30 +1,38 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
-#include "testconsole/cli.h"
+#include "testharness/cli.h"
 
 #include <cstdio>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 
-#include "testconsole/categories.h"
-#include "testconsole/discover.h"
-#include "testconsole/runner.h"
+#include <unistd.h>
 
-namespace tc {
+#include "testharness/categories.h"
+#include "testharness/discover.h"
+#include "testharness/figlet.h"
+#include "testharness/runner.h"
+
+namespace th {
 
 namespace {
 
 const char* kUsage =
-    "Imagery Test Console - import any project's test cases and run them.\n"
+    "Imagery Testing Harness - one testing suite per application: its test cases imported, run from one screen.\n"
     "\n"
-    "  testconsole                                  the screen\n"
-    "  testconsole import <folder> [--name N]       import a project's test cases\n"
-    "  testconsole list [project]                   the projects, or a project's cases\n"
-    "  testconsole run <project> [--failed | --match TEXT | --category C] [-v]\n"
-    "  testconsole remove <project>                 forget a project (its folder is not touched)\n"
+    "  testharness                                    the screen\n"
+    "  testharness import <folder> [--name N] [--title T]\n"
+    "                                                 load one application as a testing suite\n"
+    "  testharness scan <folder>                      the applications in a folder, and their cases\n"
+    "  testharness import-all <folder>                load every application in a folder at once\n"
+    "  testharness reimport [suite]                   read a suite's application again (every suite when none)\n"
+    "  testharness list [suite]                       the testing suites, or a suite's cases\n"
+    "  testharness run <suite> [--failed | --match TEXT | --category C] [-v]\n"
+    "  testharness remove <suite>                     forget a suite (its application is not touched)\n"
+    "  testharness banner <text> [--font F]           a FIGlet banner (fonts: testharness banner --fonts)\n"
     "\n"
-    "Kept in $TESTCONSOLE_HOME, else ~/TestConsole (suites/, runs/, settings.json).\n";
+    "Kept in $TESTHARNESS_HOME, else ~/ImageryTesting (suites/, runs/, settings.json).\n";
 
 std::string lower(std::string s) {
     for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -44,7 +52,34 @@ Suite suiteOrExit(const Store& store, const std::string& name) {
     if (auto s = store.suite(name)) return *s;
     std::string names;
     for (const auto& s : store.suites()) names += (names.empty() ? "" : ", ") + s.name;
-    throw std::runtime_error("No project named '" + name + "' (projects: " + (names.empty() ? "none yet" : names) + ").");
+    throw std::runtime_error("No testing suite named '" + name + "' (suites: " + (names.empty() ? "none yet" : names) +
+                             ").");
+}
+
+void printImported(const Suite& suite, const std::string& path) {
+    std::map<std::string, int> counts;
+    for (const auto& c : suite.cases) counts[suite.categoryOf(c)]++;
+    std::cout << suite.fullTitle() << " (" << suite.name << "): " << suite.cases.size() << " test cases -> " << path
+              << "\n";
+    for (const auto& cat : categories())
+        if (counts[cat]) std::cout << "  " << cat << ": " << counts[cat] << "\n";
+    for (const auto& note : suite.notes) std::cout << "  note: " << note << "\n";
+}
+
+std::string option(const std::vector<std::string>& args, const std::string& name) {
+    for (std::size_t i = 1; i + 1 < args.size(); ++i)
+        if (args[i] == name) return args[i + 1];
+    return "";
+}
+
+// a banner in green or red on a terminal; plain text in a pipe
+void printBanner(const std::string& text, bool good) {
+    bool tty = isatty(STDOUT_FILENO);
+    auto font = figlet::load("small");
+    if (!font || !tty) { std::cout << text << "\n"; return; }
+    std::cout << (good ? "\033[1;32m" : "\033[1;31m");
+    for (const auto& l : font->render(text)) std::cout << l << "\n";
+    std::cout << "\033[0m";
 }
 
 }  // namespace
@@ -58,23 +93,54 @@ int cli(const std::vector<std::string>& args, const Store& store) {
         }
         if (cmd == "import") {
             if (args.size() < 2) throw std::runtime_error("import: which folder?");
-            std::string name;
-            for (std::size_t i = 2; i + 1 < args.size(); ++i)
-                if (args[i] == "--name") name = args[i + 1];
-            Suite suite = importProject(args[1], name);
-            std::string path = store.saveImported(suite);
-            std::map<std::string, int> counts;
-            for (const auto& c : suite.cases) counts[suite.categoryOf(c)]++;
-            std::cout << suite.name << ": " << suite.cases.size() << " test cases -> " << path << "\n";
-            for (const auto& cat : categories())
-                if (counts[cat]) std::cout << "  " << cat << ": " << counts[cat] << "\n";
-            for (const auto& note : suite.notes) std::cout << "  note: " << note << "\n";
+            Suite suite = importProject(args[1], option(args, "--name"), option(args, "--title"));
+            printImported(suite, store.saveImported(suite));
+            return 0;
+        }
+        if (cmd == "scan" || cmd == "import-all") {
+            if (args.size() < 2) throw std::runtime_error(cmd + ": which folder?");
+            auto found = scanForSuites(args[1]);
+            if (found.empty()) std::cout << "No applications found in " << args[1] << ".\n";
+            for (auto& s : found) {
+                if (cmd == "scan") {
+                    std::printf("%-26s %4zu cases  %-46s %s\n", s.name.c_str(), s.cases.size(), s.fullTitle().c_str(),
+                                s.root.c_str());
+                } else if (!s.cases.empty()) {
+                    if (auto old = store.suiteAt(s.root)) { s.name = old->name; s.title = old->title; }   // its names kept
+                    printImported(s, store.saveImported(s));
+                } else {
+                    std::cout << s.fullTitle() << ": no test cases, not loaded.\n";
+                }
+            }
+            return 0;
+        }
+        if (cmd == "reimport") {
+            std::vector<Suite> suites;
+            if (args.size() >= 2) suites.push_back(suiteOrExit(store, args[1]));
+            else suites = store.suites();
+            for (const auto& old : suites) {
+                Suite s = importProject(old.root, old.name, old.title);
+                printImported(s, store.saveImported(s));
+            }
+            return 0;
+        }
+        if (cmd == "banner") {
+            if (args.size() >= 2 && args[1] == "--fonts") {
+                for (const auto& f : figlet::fontNames()) std::cout << f << "\n";
+                return 0;
+            }
+            if (args.size() < 2) throw std::runtime_error("banner: which text?");
+            std::string fontName = option(args, "--font");
+            auto font = figlet::load(fontName.empty() ? "small" : fontName);
+            if (!font) throw std::runtime_error("No FIGlet font named '" + fontName + "'.");
+            for (const auto& l : font->render(args[1])) std::cout << l << "\n";
             return 0;
         }
         if (cmd == "list") {
             if (args.size() < 2) {
                 for (const auto& s : store.suites())
-                    std::printf("%-30s %5zu cases  %s\n", s.name.c_str(), s.cases.size(), s.root.c_str());
+                    std::printf("%-26s %5zu cases  %-46s %s\n", s.name.c_str(), s.cases.size(), s.fullTitle().c_str(),
+                                s.root.c_str());
                 return 0;
             }
             Suite suite = suiteOrExit(store, args[1]);
@@ -88,14 +154,14 @@ int cli(const std::vector<std::string>& args, const Store& store) {
             return 0;
         }
         if (cmd == "remove") {
-            if (args.size() < 2) throw std::runtime_error("remove: which project?");
+            if (args.size() < 2) throw std::runtime_error("remove: which testing suite?");
             suiteOrExit(store, args[1]);
             store.removeSuite(args[1]);
             std::cout << args[1] << " removed.\n";
             return 0;
         }
         if (cmd == "run") {
-            if (args.size() < 2) throw std::runtime_error("run: which project?");
+            if (args.size() < 2) throw std::runtime_error("run: which testing suite?");
             Suite suite = suiteOrExit(store, args[1]);
             auto results = store.results(suite.name);
             bool failedOnly = false, verbose = false;
@@ -133,6 +199,7 @@ int cli(const std::vector<std::string>& args, const Store& store) {
                 }
             }
             std::printf("%zu pass, %d fail\n", cases.size() - failed, failed);
+            if (!cases.empty()) printBanner(failed ? std::to_string(failed) + " FAILED" : "ALL PASSED", failed == 0);
             return failed ? 1 : 0;
         }
         std::cerr << "Unknown command: " << cmd << "\n\n" << kUsage;
@@ -143,4 +210,4 @@ int cli(const std::vector<std::string>& args, const Store& store) {
     }
 }
 
-}  // namespace tc
+}  // namespace th

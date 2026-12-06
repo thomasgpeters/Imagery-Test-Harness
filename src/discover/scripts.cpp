@@ -5,10 +5,10 @@
 // test_*.sh, verify_*.sh, check_*.sh), `make test` / `make check`, npm's test scripts (test, test:*, e2e*).
 #include <regex>
 
-#include "testconsole/discover.h"
-#include "testconsole/store.h"
+#include "testharness/discover.h"
+#include "testharness/store.h"
 
-namespace tc {
+namespace th {
 
 namespace {
 
@@ -69,4 +69,4 @@ public:
 
 std::unique_ptr<Importer> makeScriptImporter() { return std::make_unique<Scripts>(); }
 
-}  // namespace tc
+}  // namespace th

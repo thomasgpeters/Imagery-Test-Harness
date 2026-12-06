@@ -9,9 +9,9 @@
 #include <regex>
 #include <sstream>
 
-#include "testconsole/discover.h"
+#include "testharness/discover.h"
 
-namespace tc {
+namespace th {
 
 namespace {
 
@@ -116,4 +116,4 @@ public:
 
 std::unique_ptr<Importer> makePythonImporter() { return std::make_unique<Python>(); }
 
-}  // namespace tc
+}  // namespace th

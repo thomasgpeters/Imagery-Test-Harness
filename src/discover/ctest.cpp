@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: MIT
 //
 // CMake projects: the tests `ctest -N` lists in each build tree at the project's top (build/, build-*,
-// cmake-build-*). A CMake project with tests and no build tree yet is noted: build it, then Import again.
+// cmake-build-*). A CMake project with tests and no build tree yet is noted: build it, then Reload (i).
 #include <array>
 #include <cstdio>
 #include <filesystem>
 #include <regex>
 #include <sstream>
 
-#include "testconsole/discover.h"
+#include "testharness/discover.h"
 
 namespace fs = std::filesystem;
 
-namespace tc {
+namespace th {
 
 namespace {
 
@@ -42,7 +42,7 @@ public:
             std::string cmake = readFile(p.root + "/CMakeLists.txt");
             if (cmake.find("enable_testing") != std::string::npos || cmake.find("add_test") != std::string::npos)
                 notes.push_back("CMake tests not imported: no build tree yet (cmake -S . -B build && cmake --build "
-                                "build), then Import again.");
+                                "build), then Reload (i).");
             return;
         }
         static const std::regex line(R"(^\s*Test\s+#\d+:\s+(.+?)\s*$)");
@@ -82,4 +82,4 @@ public:
 
 std::unique_ptr<Importer> makeCTestImporter() { return std::make_unique<CTest>(); }
 
-}  // namespace tc
+}  // namespace th

@@ -1,4 +1,4 @@
-# A fixture for the console's own tests: unittest cases (one fails on purpose) and a pytest-style function.
+# A fixture for the harness's own tests: unittest cases (one fails on purpose) and a pytest-style function.
 import unittest
 
 

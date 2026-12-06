@@ -12,7 +12,7 @@
 
 #include "tui/theme.h"
 
-namespace tc::tui {
+namespace th::tui {
 
 // text at y, x, cut at the screen's edge (or padded / cut to width when width >= 0)
 void put(int y, int x, const std::string& text, int attr, int width = -1);
@@ -37,6 +37,12 @@ std::optional<std::string> pickDialog(const Palette& palette, const std::string&
                                       const std::vector<std::string>& options, const std::string& current,
                                       const std::function<void()>& behind);
 
+// a list to tick (the applications to load as testing suites): Space ticks the row under the cursor, a all, n none,
+// Enter or OK loads; marks[i] is shown after a row ("loaded"). False when cancelled.
+bool checklistDialog(const Palette& palette, const std::string& title, const std::string& intro,
+                     const std::vector<std::string>& rows, const std::vector<std::string>& marks,
+                     std::vector<bool>& ticked, const std::function<void()>& behind);
+
 // a line to type (a project's folder: Tab completes a path when paths is true); nullopt when cancelled
 std::optional<std::string> promptDialog(const Palette& palette, const std::string& title, const std::string& question,
                                         const std::string& initial, bool paths, const std::function<void()>& behind);
@@ -47,4 +53,4 @@ bool confirmDialog(const Palette& palette, const std::string& title, const std::
 
 std::string completePath(const std::string& typed);
 
-}  // namespace tc::tui
+}  // namespace th::tui

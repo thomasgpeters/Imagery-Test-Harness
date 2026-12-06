@@ -1,7 +1,7 @@
 // © 2026 Imagery Business Systems, LLC.
 // SPDX-License-Identifier: MIT
 //
-// Test cases a project declares itself, in testconsole.json (or .testconsole.json) at its top:
+// Test cases a project declares itself, in testharness.json (or .testharness.json) at its top:
 //
 //   {
 //     "cases": [
@@ -16,18 +16,18 @@
 // "only": true the other importers are skipped: the project's list is exactly what it declares.
 #include <filesystem>
 
-#include "testconsole/categories.h"
-#include "testconsole/discover.h"
-#include "testconsole/store.h"
+#include "testharness/categories.h"
+#include "testharness/discover.h"
+#include "testharness/store.h"
 
 namespace fs = std::filesystem;
 
-namespace tc {
+namespace th {
 
 namespace {
 
 std::string declaredPath(const std::string& root) {
-    for (const char* name : {"testconsole.json", ".testconsole.json"}) {
+    for (const char* name : {"testharness.json", ".testharness.json"}) {
         fs::path p = fs::path(root) / name;
         if (fs::exists(p)) return p.string();
     }
@@ -66,7 +66,7 @@ public:
             c.name = e.value("name", joinCommand(c.command));
             c.cwd = e.value("cwd", ".");
             c.kind = "declared";
-            c.group = e.value("group", "testconsole.json");
+            c.group = e.value("group", "testharness.json");
             c.timeout = e.value("timeout", 600);
             if (e.contains("category") && e["category"].is_string())
                 c.category = normalCategory(e["category"].get<std::string>());
@@ -87,4 +87,4 @@ bool declaresOnly(const std::string& root) {
 
 std::unique_ptr<Importer> makeDeclaredImporter() { return std::make_unique<Declared>(); }
 
-}  // namespace tc
+}  // namespace th
